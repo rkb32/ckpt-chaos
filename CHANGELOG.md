@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
+
+- `accelerate_auto` now runs with 2 ranks (`accelerate_guarded` and `accelerate_loop` stay single-rank). Its 2-rank HARD_FAIL rows carry the "newest checkpoint incomplete" label; the verdict is unchanged. Closes the 1.0.0 known gap (#18).
 
 ## 1.0.0
 
