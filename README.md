@@ -16,7 +16,7 @@ needs only the Python standard library for that, and exits non-zero on a failure
 
 *A real run: the output was recorded and the waiting time shortened. The script that overwrites its
 checkpoint in place fails 4 kill points and exits 1; the same script writing a temp file and renaming
-it passes all 16 and exits 0. [How the GIF is made](https://github.com/rkb32/ckpt-chaos/blob/main/docs/make_demo.py).*
+it passes all 16 and exits 0. This is a separate demo run; its counts are not the ones in the table below. [How the GIF is made](https://github.com/rkb32/ckpt-chaos/blob/main/docs/make_demo.py).*
 
 ## Why
 
