@@ -15,8 +15,9 @@ needs only the Python standard library for that, and exits non-zero on a failure
 ![ckpt-chaos run on a script that overwrites its checkpoint in place, then on the same script writing a temp file and renaming it](https://raw.githubusercontent.com/rkb32/ckpt-chaos/main/docs/demo.gif)
 
 *A real run: the output was recorded and the waiting time shortened. The script that overwrites its
-checkpoint in place fails 4 kill points and exits 1; the same script writing a temp file and renaming
-it passes all 16 and exits 0. This is a separate demo run; its counts are not the ones in the table below. [How the GIF is made](https://github.com/rkb32/ckpt-chaos/blob/main/docs/make_demo.py).*
+checkpoint in place fails 4 of its 11 kill points (plus a control) and exits 1; the same script writing a
+temp file and renaming it passes all 15 kill points and the control and exits 0. This is a separate demo
+run on `examples/naive_json.py`; its counts are not the ones in the table below. [How the GIF is made](https://github.com/rkb32/ckpt-chaos/blob/main/docs/make_demo.py).*
 
 ## Why
 
@@ -54,7 +55,7 @@ Two ordinary scripts are included, with no changes to either:
 |---|---|
 | `ckpt-chaos run ... -- python examples/naive_torch.py --out {out}` (saves with `torch.save` over the old file) | 6 HARD_FAIL, 10 PASS, exit 1: a torn write at any checkpoint destroys the only copy |
 | `ckpt-chaos run ... -- python examples/naive_torch.py --out {out} --atomic` (temp file + `os.replace`) | 22 / 22 PASS, exit 0 |
-| `examples/naive_json.py`, no torch, JSON checkpoints | same split; covered by `tests/test_byo.py` |
+| `examples/naive_json.py`, no torch, JSON checkpoints (the GIF run) | 4 HARD_FAIL, 8 PASS over 11 kill points + control, exit 1; `--atomic`: 16 / 16 PASS, exit 0. Covered by `tests/test_byo.py` |
 
 Options worth knowing: `--result-cmd` (compare with a tolerance), `--max-points` (sample long runs),
 `--jobs` (keep 1 on a shared GPU), `--timeout`. If two fault-free runs of your command already differ
