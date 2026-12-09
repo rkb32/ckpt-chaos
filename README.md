@@ -174,6 +174,8 @@ being saved (the step-5 checkpoint already exists).
 
 Each run is one crash point; the control run has no crash and a clean one counts as a PASS.
 
+This matrix is one crash point per run, killed during the step-10 save. It is separate from the sampled crash test (`--max-points 12`, 30 steps, saves every 5 steps), which gave 9 HARD_FAIL of 12 points on transformers 5.18.0 and 5.24.0. The two sets of counts are not directly comparable.
+
 - **An intact resume is bit-identical** to an uninterrupted run (max weight diff 0.0), with 1 and with 2 ranks,
   so any difference below is caused by the crash.
 - **The 17 + 19 hard failures are one root cause, not 36 bugs.** Auto-resume picks the highest-numbered
@@ -232,7 +234,7 @@ CKPT_CHAOS_PATCH=skip_incomplete ckpt-chaos bench hf_trainer --ranks 2   # 19 PA
 ```
 
 To test any other change to a library without touching the installed copy, copy its package to a folder,
-edit the copy, and run with `CKPT_CHAOS_PREPEND_PYTHONPATH=<that folder>`. That is how the open pull request
+edit the copy, and run with `CKPT_CHAOS_PREPEND_PYTHONPATH=<that folder>`. That is how a pull request (closed without merging, 2026-10-17)
 [#39599](https://github.com/huggingface/transformers/pull/39599) (continue resuming when `trainer_state.json`
 is missing) was tested: the same single-process matrix gave 9 HARD_FAIL, 8 SILENT_DIVERGENCE and 2 PASS,
 because the resumed run restarts at step 0 on the weights of the incomplete folder.
