@@ -60,5 +60,42 @@ class DcpOverwriteNewest(unittest.TestCase):
         self.assertEqual(runner._dcp_latest_newest(d, healthy), 0)
 
 
+class ScoreboardGate(unittest.TestCase):
+    """Codex P2 review: ENV_FAIL must fail the bench exit, and a control counts only when its resume passes."""
+
+    def _rec(self, d, i, label, rc, outcome, **extra):
+        import json
+        p = d / f"pt_{i}"
+        p.mkdir()
+        rec = {"label": label, "rc": rc, "outcome": outcome, "crashed": 0, "drift": 0, "order": i, **extra}
+        (p / "result.json").write_text(json.dumps(rec), encoding="utf-8")
+
+    OK = {"raised": None, "resumed_from_step": 10, "newest_complete_step": 10, "weights_diff": 0.0, "ranks_agree": True}
+
+    def test_env_fail_is_in_the_default_exit_gate(self):
+        from ckpt_chaos.cli import DEFAULT_FAIL_ON
+        self.assertIn("ENV_FAIL", DEFAULT_FAIL_ON.split(","))
+
+    def test_control_counts_only_when_its_resume_passes(self):
+        from ckpt_chaos.scoreboard import summarize
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self._rec(d, 0, "no crash (control)", 0, self.OK)  # passes
+            bad = dict(self.OK, weights_diff=1.0)  # training exited 0, resume diverged
+            self._rec(d, 1, "no crash (control 2)", 0, bad)
+            s = summarize(d)
+            self.assertEqual(s["controls"], "1/2")
+            self.assertEqual(s["counts"]["CONTROL_FAIL"], 1)
+
+    def test_env_fail_control_is_not_a_pass(self):
+        from ckpt_chaos.scoreboard import summarize
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self._rec(d, 0, "no crash (control)", 0, self.OK, resume_timed_out=True)
+            s = summarize(d)
+            self.assertEqual(s["controls"], "0/1")
+            self.assertEqual(s["counts"]["ENV_FAIL"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

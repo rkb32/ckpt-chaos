@@ -21,10 +21,16 @@ def summarize(run_dir: Path, name: str | None = None) -> dict:
         rec = json.loads(p.read_text(encoding="utf-8"))
         if rec.get("label", "").startswith("no crash"):
             controls += 1
-            if rec.get("rc", 0) != 0:
+            o = ResumeOutcome(**rec["outcome"])
+            real = bool(o.raised) and o.raised != "ChildDied"
+            if (rec.get("resume_timed_out") or rec.get("outcome_missing")) and not real:  # same rule as runner._judge
+                counts["ENV_FAIL"] += 1
+            elif rec.get("rc", 0) != 0:
                 counts["CONTROL_FAIL"] += 1  # same rule as rejudge(): the fault-free run itself died
+            elif classify(o) == "PASS":
+                controls_passed += 1  # a control counts only when its resume passes too, not just exit code 0
             else:
-                controls_passed += 1
+                counts["CONTROL_FAIL"] += 1  # training exited 0 but its resume failed (same as runner._judge's pass rule)
             continue  # the control is not a crash point, so it is not counted in the points column
         points += 1
         real = bool(rec["outcome"].get("raised")) and rec["outcome"]["raised"] != "ChildDied"

@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-DEFAULT_FAIL_ON = "HARD_FAIL,SILENT_DIVERGENCE,CONTROL_FAIL,SWALLOWED"
+DEFAULT_FAIL_ON = "HARD_FAIL,SILENT_DIVERGENCE,CONTROL_FAIL,SWALLOWED,ENV_FAIL"
 VALID_MODES = ("before", "torn", "term", "unsynced", "enospc")  # same as byo.MODES; kept here so --help and errors need no heavy import
 
 
