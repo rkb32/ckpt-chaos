@@ -1,0 +1,25 @@
+name: Bug report
+description: ckpt-chaos misjudged a run or crashed
+labels: [bug]
+body:
+  - type: input
+    id: cmd
+    attributes:
+      label: Exact command
+    validations:
+      required: true
+  - type: textarea
+    id: table
+    attributes:
+      label: Printed table and exit code
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS, filesystem, Python, ckpt-chaos and torch versions
+  - type: textarea
+    id: expect
+    attributes:
+      label: Which verdict you expected, and why

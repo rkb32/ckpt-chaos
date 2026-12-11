@@ -94,6 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--strategy", choices=["direct", "tmp_rename", "tmp_rename_rank0"], default="direct",
                    help="checkpoint install strategy (loop_ddp only)")
     b.add_argument("--flake", type=int, metavar="N", help="repeat the fault-free job N times instead of crashing it")
+    b.add_argument("--fs", default="unknown", help="filesystem label for the scoreboard, e.g. ext4, NTFS, overlayfs")
+    b.add_argument("--controls", type=int, default=1, metavar="N",
+                   help="fault-free runs to add to the matrix; each must pass for the verdicts to count (default 1)")
     b.add_argument("--work", type=Path, default=None)
 
     j = sub.add_parser("judge", help="re-judge a finished run directory")
@@ -181,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
             failed, total = flake_check(work, a.jobs, a.ranks, a.target, a.strategy, a.flake)
             print(f"{a.target}/{a.strategy}, {a.ranks} rank(s), {a.jobs} concurrent: {failed}/{total} fault-free runs failed")
             return 1 if failed else 0
-        rows = run_matrix(work, a.jobs, a.ranks, a.target, a.strategy)
+        rows = run_matrix(work, a.jobs, a.ranks, a.target, a.strategy, controls=max(1, a.controls), fs=a.fs)
         print_table(rows)
         return _exit_code(rows, DEFAULT_FAIL_ON)
 
