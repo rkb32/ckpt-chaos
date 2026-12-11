@@ -26,6 +26,7 @@ TARGETS = {
     "hf_trainer": "ckpt_chaos.targets.hf_trainer",
     "loop_ddp": "ckpt_chaos.targets.loop_ddp",
     "dcp_ddp": "ckpt_chaos.targets.dcp_ddp",
+    "dcp_overwrite": "ckpt_chaos.targets.dcp_overwrite",
     "fsdp_dcp": "ckpt_chaos.targets.fsdp_dcp",
     "accelerate_loop": "ckpt_chaos.targets.accelerate_loop",
     "accelerate_guarded": "ckpt_chaos.targets.accelerate_guarded",
@@ -64,6 +65,11 @@ def _free_port() -> int:
 
 def _launch(target: str, phase: str, out: Path, extra=None, ranks: int = 1, timeout: int = 240) -> int:
     """Run the target as `ranks` processes. Returns the first non-zero exit code, else 0."""
+    return _launch_ex(target, phase, out, extra, ranks, timeout)[0]
+
+
+def _launch_ex(target: str, phase: str, out: Path, extra=None, ranks: int = 1, timeout: int = 240) -> tuple[int, bool]:
+    """As _launch, plus whether the job was killed for running past `timeout` (a hang, not a crash)."""
     validate_bench_ranks(target, ranks)
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, "-m", TARGETS[target], phase, "--out", str(out)]
@@ -77,18 +83,20 @@ def _launch(target: str, phase: str, out: Path, extra=None, ranks: int = 1, time
                 env["TORCHELASTIC_RUN_ID"] = "ckpt-chaos"
         log = open(out.parent / f"{phase}_rank{r}.log", "w")
         procs.append(subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT))
-    start, first_fail = time.time(), None
+    start, first_fail, timed_out = time.time(), None, False
     while any(p.poll() is None for p in procs):
         if first_fail is None and any(p.poll() not in (None, 0) for p in procs):
             first_fail = time.time()
-        if (first_fail and time.time() - first_fail > PEER_GRACE_S) or time.time() - start > timeout:
+        if time.time() - start > timeout:
+            timed_out = True
+        if (first_fail and time.time() - first_fail > PEER_GRACE_S) or timed_out:
             for p in procs:
                 if p.poll() is None:
                     p.kill()
             break
         time.sleep(0.2)
     codes = [p.wait() for p in procs]
-    return next((c for c in codes if c), 0)
+    return next((c for c in codes if c), 0), timed_out
 
 
 def _profile(ckpt: Path) -> dict[str, int]:
@@ -159,7 +167,24 @@ def _latest_incomplete(out: Path, healthy: dict[str, int]) -> bool:
     return bool(ks) and not _is_complete(d / f"checkpoint_{max(ks)}", healthy)
 
 
-NEWEST = {"lightning_trainer": _lightning_newest, "accelerate_auto": _auto_newest}  # targets whose layout is not checkpoint-N/ directories
+def _dcp_latest_newest(out: Path, healthy: dict[str, int]) -> int:
+    """dcp_overwrite: one folder, overwritten in place. Its step comes from the data, since file sizes match across saves."""
+    import torch
+    import torch.distributed.checkpoint as dcp
+
+    d = out / "checkpoint-latest"
+    if not d.is_dir() or not _is_complete(d, healthy):
+        return 0
+    st = {"step": torch.tensor(0)}
+    try:
+        dcp.load(st, checkpoint_id=str(d), no_dist=True)
+    except BaseException:  # noqa: BLE001 - a folder that does not load is not a complete checkpoint
+        return 0
+    return int(st["step"])
+
+
+NEWEST = {"lightning_trainer": _lightning_newest, "accelerate_auto": _auto_newest,  # targets whose layout is not checkpoint-N/
+          "dcp_overwrite": _dcp_latest_newest}
 
 
 def _weights_diff(ref: Path, got: Path) -> float:
@@ -201,29 +226,37 @@ def _collect(out: Path, ranks: int, ref_final: Path) -> tuple[str | None, int | 
 def _run_point(cfg, order, point) -> dict:
     work, target, ranks, base = cfg["work"], cfg["target"], cfg["ranks"], cfg["base"]
     plan, healthy, ref_final = cfg["plan"], cfg["healthy"], cfg["ref_final"]
-    rank, n, mode = point if point else (0, None, "before")
-    wd = work / f"pt_{'control' if point is None else f'r{rank}_{n}_{mode}'}"
+    is_control = point is None or point[0] == "ctl"  # ("ctl", i) = the i-th fault-free control
+    ctl = point[1] if point is not None and is_control else 0
+    rank, n, mode = (0, None, "before") if is_control else point
+    wd = work / (f"pt_control_{ctl}" if is_control else f"pt_r{rank}_{n}_{mode}")
     out = wd / "out"
     wd.mkdir(parents=True)
     extra = dict(base, CKPT_CHAOS_WATCH=str(out), CKPT_CHAOS_LOG=str(wd / "events.log"))
-    if point:
+    if not is_control:
         extra.update(CKPT_CHAOS_CRASH_AT=str(n), CKPT_CHAOS_MODE=mode, CKPT_CHAOS_CRASH_RANK=str(rank))
-    rc = _launch(target, "train", out, extra, ranks)
+    rc, _ = _launch_ex(target, "train", out, extra, ranks)
 
     seen = _events(wd / f"events.log.rank{rank}")
-    drift = bool(point) and (not seen or seen[-1][:3] != plan[(rank, n)][:3])
+    drift = (not is_control) and (not seen or seen[-1][:3] != plan[(rank, n)][:3])
     newest = NEWEST.get(target, _newest_complete)(out, healthy)  # measured before resume repairs anything
     incomplete = target == "accelerate_auto" and _latest_incomplete(out, healthy)
 
-    _launch(target, "resume", out, base, ranks)
+    _, resume_timed_out = _launch_ex(target, "resume", out, base, ranks)
+    # a rank that never wrote an outcome died before the resume try block (setup: gloo, import, timeout)
+    outcome_missing = any(not (out / f"outcome_rank{r}.json").exists() for r in range(ranks))
     raised, resumed, diff, agree = _collect(out, ranks, ref_final)
     tag = "" if ranks == 1 else f"r{rank} "
-    label = "no crash (control)" if point is None else f"{tag}#{n} {plan[(rank, n)][1]}:{plan[(rank, n)][2]} [{mode}]"
+    if is_control:
+        label = "no crash (control)" if ctl == 0 else f"no crash (control {ctl + 1})"
+    else:
+        label = f"{tag}#{n} {plan[(rank, n)][1]}:{plan[(rank, n)][2]} [{mode}]"
     op = out / "outcome_rank0.json"
     skipped = json.loads(op.read_text()).get("skipped", []) if op.exists() else []  # guarded target only
     rec = {
         "order": order, "label": label, "rc": rc, "crashed": rc != 0, "drift": drift, "skipped": skipped,
         "outcome": asdict(ResumeOutcome(raised, resumed, newest, diff, agree)), "incomplete_latest": incomplete,
+        "resume_timed_out": resume_timed_out, "outcome_missing": outcome_missing, "seen_events": len(seen),
     }
     (wd / "result.json").write_text(json.dumps(rec))
     return rec
@@ -240,10 +273,19 @@ class Row:
     cause: str = ""
 
 
+def _real_raise(raised: str | None) -> bool:
+    """A raised name that is a real resume failure, not the placeholder for a rank that wrote no outcome."""
+    return bool(raised) and raised != "ChildDied"
+
+
 def _judge(rec: dict) -> Row:
     o = ResumeOutcome(**rec["outcome"])
     if rec.get("swallowed"):
         verdict = "SWALLOWED"  # a full disk was injected, the job exited 0, and a kept checkpoint is missing
+    elif (rec.get("resume_timed_out") or rec.get("outcome_missing")) and not _real_raise(o.raised):
+        # no rank reported a real exception and a resume never wrote its outcome: a hang or a setup error.
+        # A real exception from any rank still counts (a peer killed in the grace period is not an env failure).
+        verdict = "ENV_FAIL"
     elif rec["label"].startswith("no crash") and rec.get("rc", 0) != 0:
         verdict = "CONTROL_FAIL"  # the fault-free run itself died: the save protocol is broken before any crash
     else:
@@ -260,9 +302,15 @@ def rejudge(work: Path) -> list[Row]:
     return [_judge(r) for r in recs]
 
 
-def run_matrix(work: Path, jobs: int = 3, ranks: int = 1, target: str = "hf_trainer", strategy: str = "direct") -> list[Row]:
+def run_matrix(work: Path, jobs: int = 3, ranks: int = 1, target: str = "hf_trainer", strategy: str = "direct",
+               controls: int = 1, fs: str = "unknown") -> list[Row]:
     work.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
+    import platform
+    from .byo import _versions  # lazy: `run` mode must stay stdlib-only
+    (work / "bench_meta.json").write_text(json.dumps({
+        "target": target, "ranks": ranks, "strategy": strategy, "controls": controls, "fs": fs,
+        "platform": platform.system(), "versions": _versions()}, indent=1), encoding="utf-8")
     base = {"CKPT_CHAOS_STRATEGY": strategy}
     ref = work / "reference" / "out"
     _launch(target, "reference", ref, base, ranks)
@@ -272,6 +320,8 @@ def run_matrix(work: Path, jobs: int = 3, ranks: int = 1, target: str = "hf_trai
         latest = max(int(m.group(1)) for p in (dry / "checkpoints").iterdir()
                      if (m := re.fullmatch(r"checkpoint_(\d+)", p.name)))
         healthy = _profile(dry / "checkpoints" / f"checkpoint_{latest}")
+    elif target == "dcp_overwrite":  # one folder, overwritten in place: its files are the healthy profile
+        healthy = _profile(dry / "checkpoint-latest")
     elif target in NEWEST:
         healthy = {}
     else:
@@ -281,12 +331,13 @@ def run_matrix(work: Path, jobs: int = 3, ranks: int = 1, target: str = "hf_trai
     for r in range(ranks):
         for n, kind, name, tornable in _events(work / "dry" / f"events.log.rank{r}"):
             plan[(r, n)] = (n, kind, name, tornable)
-    points = [None] + [(r, n, "before") for (r, n) in plan] + [(r, n, "torn") for (r, n), v in plan.items() if v[3]]
-    print(f"{target}/{strategy}, {ranks} rank(s): {len(plan)} save events -> {len(points)} runs (incl. control), "
-          f"{jobs} at a time", flush=True)
+    points = [("ctl", i) for i in range(controls)] + [(r, n, "before") for (r, n) in plan] \
+        + [(r, n, "torn") for (r, n), v in plan.items() if v[3]]
+    print(f"{target}/{strategy}, {ranks} rank(s): {len(plan)} save events -> {len(points)} runs "
+          f"(incl. {controls} control{'s' if controls != 1 else ''}), {jobs} at a time", flush=True)
 
     cfg = dict(work=work, target=target, ranks=ranks, base=base, plan=plan, healthy=healthy,
-               ref_final=ref / "final_rank0.pt")
+               ref_final=ref / "final_rank0.pt", controls=controls)
     with ThreadPoolExecutor(jobs) as ex:
         list(ex.map(lambda ip: _run_point(cfg, ip[0], ip[1]), enumerate(points)))
     print(f"done in {time.time() - t0:.0f}s\n")

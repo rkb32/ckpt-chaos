@@ -17,10 +17,32 @@ jobs:
       - run: pip install h5py tensorstore accelerate
       - run: python -m unittest discover tests -v
 
+  # Real 2-rank crash matrix on Linux (gloo fails on Windows torch builds, so this cannot run there).
+  dcp-2rank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install -e . && pip install torch --index-url https://download.pytorch.org/whl/cpu
+      # exit 1 alone is ambiguous (a Python traceback also exits 1), so require the printed verdict summary
+      - run: |
+          mkdir -p runs
+          python -m ckpt_chaos bench dcp_ddp --ranks 2 --jobs 2 --work runs/dcp2 > runs/dcp2.txt 2>&1 || true
+          cat runs/dcp2.txt
+          grep -q "PASS:" runs/dcp2.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dcp2
+          path: runs/dcp2
+
   # One stable check name for branch protection, for the test matrix. Require "tests-green", not the matrix job names.
   tests-green:
     if: always()
-    needs: [test]
+    needs: [test, dcp-2rank]
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.test.result }}" = "success"
+      - run: test "${{ needs.test.result }}" = "success" && test "${{ needs.dcp-2rank.result }}" = "success"

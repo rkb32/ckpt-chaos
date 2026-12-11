@@ -31,6 +31,19 @@ It builds on the single-node, single-filesystem study
 [Crash-Consistent Checkpointing for AI Training on macOS/APFS](https://arxiv.org/abs/2511.18323), whose
 stated limits (one filesystem, one node, a synthetic workload) are this tool's starting points.
 
+## 5-minute quick start
+
+Needs Python 3.9+ and a git clone (the example script is not in the pip package). No torch.
+
+```bash
+git clone https://github.com/rkb32/ckpt-chaos && cd ckpt-chaos && pip install -e .
+ckpt-chaos run --step-regex "resumed from step (\d+)" --result-file "{out}/result.json" -- python examples/naive_json.py --out {out}
+```
+
+It crashes a job that saves JSON the usual way at every write, resumes it, and prints one row per crash point.
+Expected, about 10 seconds: `HARD_FAIL: 4  PASS: 8` and exit code 1. The 4 HARD_FAILs are the torn writes to `state.json`.
+Add `--atomic` to the script to see the same run pass 16 of 16.
+
 ## Try it on your own script
 
 ```bash

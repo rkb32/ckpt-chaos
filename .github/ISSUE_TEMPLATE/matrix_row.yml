@@ -1,0 +1,32 @@
+name: Matrix row submission
+description: Share a crash-matrix result for the public scoreboard
+labels: [matrix-row]
+body:
+  - type: input
+    id: cmd
+    attributes:
+      label: Exact command
+    validations:
+      required: true
+  - type: textarea
+    id: table
+    attributes:
+      label: Output of `ckpt-chaos scoreboard RUN`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: meta
+    attributes:
+      label: Contents of the run folder's meta.json (or OS, filesystem, versions if absent)
+      render: json
+  - type: input
+    id: controls
+    attributes:
+      label: Controls passed (x/N)
+    validations:
+      required: true
+  - type: textarea
+    id: expect
+    attributes:
+      label: Anything unusual about this run
