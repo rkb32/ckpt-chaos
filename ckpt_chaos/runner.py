@@ -282,7 +282,7 @@ def _judge(rec: dict) -> Row:
     o = ResumeOutcome(**rec["outcome"])
     if rec.get("swallowed"):
         verdict = "SWALLOWED"  # a full disk was injected, the job exited 0, and a kept checkpoint is missing
-    elif (rec.get("resume_timed_out") or rec.get("outcome_missing")) and not _real_raise(o.raised):
+    elif (rec.get("resume_timed_out") or rec.get("outcome_missing", o.raised == "ChildDied")) and not _real_raise(o.raised):
         # no rank reported a real exception and a resume never wrote its outcome: a hang or a setup error.
         # A real exception from any rank still counts (a peer killed in the grace period is not an env failure).
         verdict = "ENV_FAIL"

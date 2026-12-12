@@ -60,6 +60,16 @@ class DcpOverwriteNewest(unittest.TestCase):
         self.assertEqual(runner._dcp_latest_newest(d, healthy), 0)
 
 
+class OldRecords(unittest.TestCase):
+    """#40: result.json files written before outcome_missing existed must still be judged correctly."""
+
+    def test_old_record_with_childdied_outcome_is_env_fail(self):
+        old = {"label": "#1 x", "rc": 1, "crashed": True, "drift": 0, "skipped": [],
+               "outcome": {"raised": "ChildDied", "resumed_from_step": None, "newest_complete_step": 0,
+                           "weights_diff": None, "ranks_agree": True}}
+        self.assertEqual(runner._judge(old).verdict, "ENV_FAIL")
+
+
 class ScoreboardGate(unittest.TestCase):
     """Codex P2 review: ENV_FAIL must fail the bench exit, and a control counts only when its resume passes."""
 
