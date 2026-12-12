@@ -60,6 +60,26 @@ class DcpOverwriteNewest(unittest.TestCase):
         self.assertEqual(runner._dcp_latest_newest(d, healthy), 0)
 
 
+class MetadataSize(unittest.TestCase):
+    """A DCP .metadata file is pickled; its size differs between runs, so size must not decide completeness."""
+
+    def test_complete_checkpoint_with_different_metadata_size_is_complete(self):
+        import shutil
+        d = Path(tempfile.mkdtemp())
+        healthy_dir, got = d / "healthy", d / "got"
+        healthy_dir.mkdir(); got.mkdir()
+        for name, data in {"__0_0.distcp": b"x" * 100, "__1_0.distcp": b"y" * 80, ".metadata": b"m" * 50}.items():
+            (healthy_dir / name).write_bytes(data)
+            (got / name).write_bytes(data)
+        (got / ".metadata").write_bytes(b"m" * 61)  # same content kind, different size
+        healthy = runner._profile(healthy_dir)
+        self.assertTrue(runner._is_complete(got, healthy))
+        (got / ".metadata").write_bytes(b"")  # an empty metadata file is not complete
+        self.assertFalse(runner._is_complete(got, healthy))
+        (got / ".metadata").unlink()  # a missing one is not complete either
+        self.assertFalse(runner._is_complete(got, healthy))
+
+
 class OldRecords(unittest.TestCase):
     """#40: result.json files written before outcome_missing existed must still be judged correctly."""
 

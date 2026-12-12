@@ -125,6 +125,9 @@ def _is_complete(ckpt: Path, healthy: dict[str, int]) -> bool:
                         return False
             except zipfile.BadZipFile:
                 return False
+        elif name.endswith(".metadata"):  # DCP writes .metadata.tmp then renames: presence = fully written. Pickled, so its size varies between runs
+            if p.stat().st_size == 0:
+                return False
         elif p.stat().st_size != size:
             return False
     return True
