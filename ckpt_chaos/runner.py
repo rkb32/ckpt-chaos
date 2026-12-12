@@ -125,6 +125,9 @@ def _is_complete(ckpt: Path, healthy: dict[str, int]) -> bool:
                         return False
             except zipfile.BadZipFile:
                 return False
+        elif name.endswith(".metadata"):  # DCP writes .metadata.tmp then renames: presence = fully written. Pickled, so its size varies between runs
+            if p.stat().st_size == 0:
+                return False
         elif p.stat().st_size != size:
             return False
     return True
@@ -167,13 +170,29 @@ def _latest_incomplete(out: Path, healthy: dict[str, int]) -> bool:
     return bool(ks) and not _is_complete(d / f"checkpoint_{max(ks)}", healthy)
 
 
+def _tree(out: Path) -> str:
+    """Recursive listing of out/ with sizes; empty directories included."""
+    lines = []
+    for p in sorted(out.rglob("*")):
+        rel = p.relative_to(out).as_posix()
+        lines.append(f"{rel}/" if p.is_dir() else f"{rel}  {p.stat().st_size}")
+    return "\n".join(lines) + "\n"
+
+
+def _metadata_is_last_written(d: Path) -> bool:
+    """DCP writes .metadata after every shard. A .metadata older than a shard is left over from an earlier save."""
+    meta = d / ".metadata"
+    shards = [p for p in d.iterdir() if p.name != ".metadata"]
+    return meta.exists() and all(meta.stat().st_mtime_ns >= p.stat().st_mtime_ns for p in shards)
+
+
 def _dcp_latest_newest(out: Path, healthy: dict[str, int]) -> int:
     """dcp_overwrite: one folder, overwritten in place. Its step comes from the data, since file sizes match across saves."""
     import torch
     import torch.distributed.checkpoint as dcp
 
     d = out / "checkpoint-latest"
-    if not d.is_dir() or not _is_complete(d, healthy):
+    if not d.is_dir() or not _is_complete(d, healthy) or not _metadata_is_last_written(d):
         return 0
     st = {"step": torch.tensor(0)}
     try:
@@ -242,6 +261,7 @@ def _run_point(cfg, order, point) -> dict:
     newest = NEWEST.get(target, _newest_complete)(out, healthy)  # measured before resume repairs anything
     incomplete = target == "accelerate_auto" and _latest_incomplete(out, healthy)
 
+    (wd / "tree.txt").write_text(_tree(out))  # before resume, empty folders included; CI artifacts drop empty folders
     _, resume_timed_out = _launch_ex(target, "resume", out, base, ranks)
     # a rank that never wrote an outcome died before the resume try block (setup: gloo, import, timeout)
     outcome_missing = any(not (out / f"outcome_rank{r}.json").exists() for r in range(ranks))
