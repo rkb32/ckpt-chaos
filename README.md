@@ -15,8 +15,9 @@ needs only the Python standard library for that, and exits non-zero on a failure
 ![ckpt-chaos run on a script that overwrites its checkpoint in place, then on the same script writing a temp file and renaming it](https://raw.githubusercontent.com/rkb32/ckpt-chaos/main/docs/demo.gif)
 
 *A real run: the output was recorded and the waiting time shortened. The script that overwrites its
-checkpoint in place fails 4 kill points and exits 1; the same script writing a temp file and renaming
-it passes all 16 and exits 0. [How the GIF is made](https://github.com/rkb32/ckpt-chaos/blob/main/docs/make_demo.py).*
+checkpoint in place fails 4 of its 11 kill points (plus a control) and exits 1; the same script writing a
+temp file and renaming it passes all 15 kill points and the control and exits 0. This is a separate demo
+run on `examples/naive_json.py`; its counts are not the ones in the table below. [How the GIF is made](https://github.com/rkb32/ckpt-chaos/blob/main/docs/make_demo.py).*
 
 ## Why
 
@@ -67,7 +68,7 @@ Two ordinary scripts are included, with no changes to either:
 |---|---|
 | `ckpt-chaos run ... -- python examples/naive_torch.py --out {out}` (saves with `torch.save` over the old file) | 6 HARD_FAIL, 10 PASS, exit 1: a torn write at any checkpoint destroys the only copy |
 | `ckpt-chaos run ... -- python examples/naive_torch.py --out {out} --atomic` (temp file + `os.replace`) | 22 / 22 PASS, exit 0 |
-| `examples/naive_json.py`, no torch, JSON checkpoints | same split; covered by `tests/test_byo.py` |
+| `examples/naive_json.py`, no torch, JSON checkpoints (the GIF run) | 4 HARD_FAIL, 8 PASS over 11 kill points + control, exit 1; `--atomic`: 16 / 16 PASS, exit 0. Covered by `tests/test_byo.py` |
 
 Options worth knowing: `--result-cmd` (compare with a tolerance), `--max-points` (sample long runs),
 `--jobs` (keep 1 on a shared GPU), `--timeout`. If two fault-free runs of your command already differ
@@ -186,6 +187,8 @@ being saved (the step-5 checkpoint already exists).
 
 Each run is one crash point; the control run has no crash and a clean one counts as a PASS.
 
+This matrix is one crash point per run, killed during the step-10 save. It is separate from the sampled crash test (`--max-points 12`, 30 steps, saves every 5 steps), which gave 9 HARD_FAIL of 12 points on transformers 5.18.0 and 5.24.0. The two sets of counts are not directly comparable.
+
 - **An intact resume is bit-identical** to an uninterrupted run (max weight diff 0.0), with 1 and with 2 ranks,
   so any difference below is caused by the crash.
 - **The 17 + 19 hard failures are one root cause, not 36 bugs.** Auto-resume picks the highest-numbered
@@ -244,7 +247,7 @@ CKPT_CHAOS_PATCH=skip_incomplete ckpt-chaos bench hf_trainer --ranks 2   # 19 PA
 ```
 
 To test any other change to a library without touching the installed copy, copy its package to a folder,
-edit the copy, and run with `CKPT_CHAOS_PREPEND_PYTHONPATH=<that folder>`. That is how the open pull request
+edit the copy, and run with `CKPT_CHAOS_PREPEND_PYTHONPATH=<that folder>`. That is how a pull request (closed without merging, 2026-10-17)
 [#39599](https://github.com/huggingface/transformers/pull/39599) (continue resuming when `trainer_state.json`
 is missing) was tested: the same single-process matrix gave 9 HARD_FAIL, 8 SILENT_DIVERGENCE and 2 PASS,
 because the resumed run restarts at step 0 on the weights of the incomplete folder.
