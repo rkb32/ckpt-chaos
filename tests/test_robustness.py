@@ -69,6 +69,18 @@ class OldRecords(unittest.TestCase):
                            "weights_diff": None, "ranks_agree": True}}
         self.assertEqual(runner._judge(old).verdict, "ENV_FAIL")
 
+    def test_scoreboard_also_reads_old_records_as_env_fail(self):
+        import json
+        from ckpt_chaos.scoreboard import summarize
+        old = {"label": "#1 x", "rc": 1, "crashed": True, "drift": 0, "skipped": [],
+               "outcome": {"raised": "ChildDied", "resumed_from_step": None, "newest_complete_step": 0,
+                           "weights_diff": None, "ranks_agree": True}}
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            (d / "pt_0").mkdir()
+            (d / "pt_0" / "result.json").write_text(json.dumps(old), encoding="utf-8")
+            self.assertEqual(summarize(d)["counts"]["ENV_FAIL"], 1)
+
 
 class ScoreboardGate(unittest.TestCase):
     """Codex P2 review: ENV_FAIL must fail the bench exit, and a control counts only when its resume passes."""
