@@ -59,6 +59,30 @@ class DcpOverwriteNewest(unittest.TestCase):
         (ck / ".metadata").unlink()  # an incomplete folder counts as nothing
         self.assertEqual(runner._dcp_latest_newest(d, healthy), 0)
 
+    def test_stale_metadata_older_than_shards_is_not_complete(self):
+        """Codex P2 on #46: a crash mid-overwrite leaves step 5's non-empty .metadata beside newer shards."""
+        import os
+        try:
+            import torch
+            import torch.distributed.checkpoint as dcp
+        except ImportError:
+            self.skipTest("torch not installed")
+        d = Path(tempfile.mkdtemp())
+        ck = d / "checkpoint-latest"
+        dcp.save({"step": torch.tensor(5), "w": torch.zeros(4)}, checkpoint_id=str(ck), no_dist=True)
+        old_meta = d / "old_metadata"
+        old_meta.write_bytes((ck / ".metadata").read_bytes())
+        os.utime(old_meta, ns=(1_000_000_000, 1_000_000_000))  # clearly older than anything written next
+        dcp.save({"step": torch.tensor(10), "w": torch.ones(4)}, checkpoint_id=str(ck), no_dist=True)
+        healthy = runner._profile(ck)
+        self.assertEqual(runner._dcp_latest_newest(d, healthy), 10)
+        # a crash after the shards were rewritten but before the new metadata: old metadata, new shards
+        (ck / ".metadata").write_bytes(old_meta.read_bytes())
+        os.utime(ck / ".metadata", ns=(1_000_000_000, 1_000_000_000))
+        for shard in ck.glob("*.distcp"):
+            os.utime(shard, ns=(2_000_000_000, 2_000_000_000))
+        self.assertEqual(runner._dcp_latest_newest(d, healthy), 0)
+
 
 class MetadataSize(unittest.TestCase):
     """A DCP .metadata file is pickled; its size differs between runs, so size must not decide completeness."""
