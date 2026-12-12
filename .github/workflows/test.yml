@@ -39,6 +39,7 @@ jobs:
         with:
           name: dcp2
           path: runs/
+          include-hidden-files: true  # DCP writes .metadata files; v4 skips dotfiles by default
 
   # One stable check name for branch protection, for the test matrix. Require "tests-green", not the matrix job names.
   tests-green:

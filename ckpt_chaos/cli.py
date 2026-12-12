@@ -87,7 +87,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--crash-rank", type=int, default=0, help="with --ranks: the rank that gets the crash (default 0)")
     r.add_argument("command", nargs=argparse.REMAINDER, help="-- followed by your training command")
 
-    b = sub.add_parser("bench", help="run a built-in target: hf_trainer, lightning_trainer or loop_ddp")
+    from .runner import TARGETS  # stdlib-only at import time
+    b = sub.add_parser("bench", help=f"run a built-in target: {', '.join(sorted(TARGETS))}")
     b.add_argument("target")
     b.add_argument("--ranks", type=int, default=1, help="gloo ranks on CPU (1 = single process)")
     b.add_argument("--jobs", type=int, default=3, help="runs executed concurrently")

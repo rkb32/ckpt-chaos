@@ -23,7 +23,7 @@ def summarize(run_dir: Path, name: str | None = None) -> dict:
             controls += 1
             o = ResumeOutcome(**rec["outcome"])
             real = bool(o.raised) and o.raised != "ChildDied"
-            if (rec.get("resume_timed_out") or rec.get("outcome_missing")) and not real:  # same rule as runner._judge
+            if (rec.get("resume_timed_out") or rec.get("outcome_missing", o.raised == "ChildDied")) and not real:  # same rule as runner._judge
                 counts["ENV_FAIL"] += 1
             elif rec.get("rc", 0) != 0:
                 counts["CONTROL_FAIL"] += 1  # same rule as rejudge(): the fault-free run itself died
@@ -33,11 +33,12 @@ def summarize(run_dir: Path, name: str | None = None) -> dict:
                 counts["CONTROL_FAIL"] += 1  # training exited 0 but its resume failed (same as runner._judge's pass rule)
             continue  # the control is not a crash point, so it is not counted in the points column
         points += 1
-        real = bool(rec["outcome"].get("raised")) and rec["outcome"]["raised"] != "ChildDied"
-        if (rec.get("resume_timed_out") or rec.get("outcome_missing")) and not real:  # same rule as runner._judge
+        o = ResumeOutcome(**rec["outcome"])
+        real = bool(o.raised) and o.raised != "ChildDied"
+        if (rec.get("resume_timed_out") or rec.get("outcome_missing", o.raised == "ChildDied")) and not real:  # same rule as runner._judge
             counts["ENV_FAIL"] += 1
             continue
-        counts[classify(ResumeOutcome(**rec["outcome"]))] += 1
+        counts[classify(o)] += 1
     versions: dict = {}
     meta: dict = {}
     for f in (run_dir / "bench_meta.json", run_dir / "meta.json"):  # bench writes bench_meta.json (repro reads meta.json)
