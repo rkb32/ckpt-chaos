@@ -28,6 +28,7 @@ TARGETS = {
     "dcp_ddp": "ckpt_chaos.targets.dcp_ddp",
     "dcp_overwrite": "ckpt_chaos.targets.dcp_overwrite",
     "dcp_overwrite_perrank": "ckpt_chaos.targets.dcp_overwrite_perrank",
+    "dcp_overwrite_async": "ckpt_chaos.targets.dcp_overwrite_async",
     "fsdp_dcp": "ckpt_chaos.targets.fsdp_dcp",
     "accelerate_loop": "ckpt_chaos.targets.accelerate_loop",
     "accelerate_guarded": "ckpt_chaos.targets.accelerate_guarded",
@@ -244,7 +245,8 @@ def _dcp_perrank_newest(out: Path, healthy: dict[str, int]) -> int:
 
 
 NEWEST = {"lightning_trainer": _lightning_newest, "accelerate_auto": _auto_newest,  # targets whose layout is not checkpoint-N/
-          "dcp_overwrite": _dcp_latest_newest, "dcp_overwrite_perrank": _dcp_perrank_newest}
+          "dcp_overwrite": _dcp_latest_newest, "dcp_overwrite_perrank": _dcp_perrank_newest,
+          "dcp_overwrite_async": _dcp_perrank_newest}
 
 
 def _weights_diff(ref: Path, got: Path) -> float:
@@ -314,8 +316,12 @@ def _run_point(cfg, order, point) -> dict:
         label = f"{tag}#{n} {plan[(rank, n)][1]}:{plan[(rank, n)][2]} [{mode}]"
     op = out / "outcome_rank0.json"
     skipped = json.loads(op.read_text()).get("skipped", []) if op.exists() else []  # guarded target only
+    # per-rank resume step, so a SILENT_DIVERGENCE can say whether the ranks resumed from different steps
+    resumed_steps = [json.loads((out / f"outcome_rank{r}.json").read_text()).get("resumed_from_step")
+                     if (out / f"outcome_rank{r}.json").exists() else None for r in range(ranks)]
     rec = {
         "order": order, "label": label, "rc": rc, "crashed": rc != 0, "drift": drift, "skipped": skipped,
+        "resumed_steps": resumed_steps,
         "outcome": asdict(ResumeOutcome(raised, resumed, newest, diff, agree)), "incomplete_latest": incomplete,
         "resume_timed_out": resume_timed_out, "outcome_missing": outcome_missing, "seen_events": len(seen),
     }
@@ -355,6 +361,10 @@ def _judge(rec: dict) -> Row:
         except NotImplementedError:
             verdict = "(todo)"
     cause = "newest checkpoint incomplete" if verdict == "HARD_FAIL" and rec.get("incomplete_latest") else ""
+    if verdict == "SILENT_DIVERGENCE" and not o.ranks_agree:
+        steps = rec.get("resumed_steps") or []
+        cause = ("ranks resumed from different steps" if len(set(steps)) > 1
+                 else "ranks ended with different weights")
     return Row(rec["label"], rec["crashed"], rec["drift"], o, verdict, rec.get("skipped", []), cause)
 
 
@@ -381,7 +391,7 @@ def run_matrix(work: Path, jobs: int = 3, ranks: int = 1, target: str = "hf_trai
         latest = max(int(m.group(1)) for p in (dry / "checkpoints").iterdir()
                      if (m := re.fullmatch(r"checkpoint_(\d+)", p.name)))
         healthy = _profile(dry / "checkpoints" / f"checkpoint_{latest}")
-    elif target in ("dcp_overwrite", "dcp_overwrite_perrank"):  # one folder, overwritten in place: its files are the healthy profile
+    elif target in ("dcp_overwrite", "dcp_overwrite_perrank", "dcp_overwrite_async"):  # one folder, overwritten in place: its files are the healthy profile
         healthy = _profile(dry / "checkpoint-latest")
     elif target in NEWEST:
         healthy = {}

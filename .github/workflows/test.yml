@@ -42,6 +42,13 @@ jobs:
           cat runs/perrank2.txt
           grep -q "PASS:" runs/perrank2.txt
           ! grep -qE "ENV_FAIL|CONTROL_FAIL" runs/perrank2.txt
+      # Same gate for the async-save variant (dcp.async_save(...).result(), use_collectives=False).
+      - run: |
+          mkdir -p runs
+          python -m ckpt_chaos bench dcp_overwrite_async --ranks 2 --jobs 2 --work runs/async2 > runs/async2.txt 2>&1 || true
+          cat runs/async2.txt
+          grep -q "PASS:" runs/async2.txt
+          ! grep -qE "ENV_FAIL|CONTROL_FAIL" runs/async2.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
