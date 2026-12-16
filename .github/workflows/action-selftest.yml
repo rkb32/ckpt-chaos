@@ -6,6 +6,8 @@ on:
 
 jobs:
   selftest:
+    # macOS runners are often not available (GitHub capacity): off main, macOS does not block PRs or branches.
+    continue-on-error: ${{ matrix.os == 'macos-latest' && github.ref != 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:
@@ -50,6 +52,7 @@ jobs:
 
   published:
     # the Action as a user calls it: the published tag, which installs ckpt-chaos from PyPI, not this checkout
+    continue-on-error: ${{ matrix.os == 'macos-latest' && github.ref != 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:
