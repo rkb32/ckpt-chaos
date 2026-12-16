@@ -34,6 +34,14 @@ jobs:
           cat runs/dcp2.txt
           grep -q "PASS:" runs/dcp2.txt
           ! grep -qE "ENV_FAIL|CONTROL_FAIL" runs/dcp2.txt
+      # Per-rank overwrite (pytorch #209829). Gated only on the controls and the environment, not on the verdicts:
+      # a SILENT_DIVERGENCE row is the finding this target exists to show, so it must not fail the job.
+      - run: |
+          mkdir -p runs
+          python -m ckpt_chaos bench dcp_overwrite_perrank --ranks 2 --jobs 2 --work runs/perrank2 > runs/perrank2.txt 2>&1 || true
+          cat runs/perrank2.txt
+          grep -q "PASS:" runs/perrank2.txt
+          ! grep -qE "ENV_FAIL|CONTROL_FAIL" runs/perrank2.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
